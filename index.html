@@ -170,6 +170,10 @@
             gap: 12px;
         }
 
+        .day-inputs-grid.contractor {
+            grid-template-columns: 1fr 1fr 1fr;
+        }
+
         .input-wrapper {
             display: flex;
             flex-direction: column;
@@ -184,6 +188,7 @@
 
         .day-row input[type="time"],
         .day-row input[type="text"],
+        .day-row input[type="number"],
         .day-row select {
             padding: 8px;
             border: 1px solid var(--border);
@@ -237,21 +242,8 @@
             max-width: 120px;
         }
 
-        .mileage-section {
-            background: #f0f7ff;
-            padding: 12px;
-            border-radius: 8px;
-            border: 1px solid #b3d9ff;
-            margin-bottom: 20px;
-            display: none;
-        }
-
-        .mileage-section.visible {
-            display: block;
-        }
-
-        .mileage-section .form-group {
-            gap: 8px;
+        .mileage-hidden {
+            display: none !important;
         }
     </style>
 </head>
@@ -303,13 +295,6 @@
             </div>
         </div>
 
-        <div class="mileage-section" id="mileage-section">
-            <div class="form-group">
-                <label>Total Mileage (miles)</label>
-                <input type="number" id="input-mileage" placeholder="0" min="0" step="0.1" oninput="calculateTimesheet()">
-            </div>
-        </div>
-
         <div class="days-grid" id="days-input-wrapper">
             <!-- Populated dynamically via JS -->
         </div>
@@ -338,7 +323,7 @@
                 daysHTML += `
                 <div class="day-row" data-day="${d}">
                     <div class="day-header">${d}</div>
-                    <div class="day-inputs-grid">
+                    <div class="day-inputs-grid" id="grid-${d}">
                         <div class="input-wrapper">
                             <label>Start Time</label>
                             <input type="time" class="start-time" onchange="calculateTimesheet()">
@@ -367,7 +352,11 @@
                             <label>Expenses (£)</label>
                             <input type="text" class="expenses" placeholder="0.00" oninput="calculateTimesheet()">
                         </div>
-                        <div class="input-wrapper" style="grid-column: span 2; justify-content: center; align-items: center;">
+                        <div class="input-wrapper mileage-hidden" id="mileage-wrapper-${d}">
+                            <label>Mileage (mi)</label>
+                            <input type="number" class="mileage-input" placeholder="0" min="0" step="0.1" oninput="calculateTimesheet()">
+                        </div>
+                        <div class="input-wrapper" style="grid-column: span 2;">
                             <div class="checkbox-group">
                                 <input type="checkbox" class="two-man-checkbox" onchange="calculateTimesheet()">
                                 <label>£50 2-Man Bonus</label>
@@ -407,18 +396,32 @@
                 document.getElementById("total-box").style.display = "block";
                 document.getElementById("expenses-box").style.display = "none";
                 document.getElementById("mileage-box").style.display = "none";
-                document.getElementById("mileage-section").classList.remove("visible");
                 document.getElementById("live-stats").classList.remove("contractor");
                 document.getElementById("live-stats").classList.add("fulltime");
+                
+                // Hide mileage inputs for full-time
+                daysOfWeek.forEach(d => {
+                    const wrapper = document.getElementById(`mileage-wrapper-${d}`);
+                    if (wrapper) wrapper.classList.add("mileage-hidden");
+                    const grid = document.getElementById(`grid-${d}`);
+                    if (grid) grid.classList.remove("contractor");
+                });
             } else {
                 document.getElementById("name-label").textContent = "Contractor Name";
                 document.getElementById("standdown-box").style.display = "none";
                 document.getElementById("total-box").style.display = "none";
                 document.getElementById("expenses-box").style.display = "block";
                 document.getElementById("mileage-box").style.display = "block";
-                document.getElementById("mileage-section").classList.add("visible");
                 document.getElementById("live-stats").classList.remove("fulltime");
                 document.getElementById("live-stats").classList.add("contractor");
+                
+                // Show mileage inputs for contractor
+                daysOfWeek.forEach(d => {
+                    const wrapper = document.getElementById(`mileage-wrapper-${d}`);
+                    if (wrapper) wrapper.classList.remove("mileage-hidden");
+                    const grid = document.getElementById(`grid-${d}`);
+                    if (grid) grid.classList.add("contractor");
+                });
             }
 
             loadFormData();
@@ -435,7 +438,7 @@
         function calculateTimesheet() {
             let totalWorked = 0;
             let totalExp = 0;
-            let totalMileage = parseFloat(document.getElementById("input-mileage").value) || 0;
+            let totalMileage = 0;
             let shifts = [];
 
             document.querySelectorAll(".days-grid .day-row[data-day]").forEach(row => {
@@ -446,6 +449,7 @@
                 const hol = row.querySelector(".holiday-select").value;
                 const jcNum = row.querySelector(".job-code-input").value.trim();
                 const expVal = parseFloat(row.querySelector(".expenses").value) || 0;
+                const mileageVal = parseFloat(row.querySelector(".mileage-input").value) || 0;
                 const bonus = row.querySelector(".two-man-checkbox").checked;
 
                 let hrs = 0;
@@ -469,8 +473,9 @@
 
                 totalWorked += hrs;
                 totalExp += expVal;
+                totalMileage += mileageVal;
 
-                shifts.push({ day, start, finish, breakText, hol, jcNum, expVal, bonus, hrs });
+                shifts.push({ day, start, finish, breakText, hol, jcNum, expVal, mileageVal, bonus, hrs });
             });
 
             if (currentEmploymentType === "fulltime") {
@@ -556,15 +561,22 @@
             // Table Headers
             let y = 46;
             doc.setFillColor(220, 220, 220);
-            doc.rect(15, y, 180, 7, "F");
             doc.setDrawColor(200, 200, 200);
             doc.setLineWidth(0.2);
 
             doc.setFontSize(8);
             doc.setTextColor(0, 0, 0);
-            const headers = ["Day", "Start", "Breaks", "Finish", "Hol/Lodge", "Job No.", "Hrs Worked", "Exp (£)"];
-            const colWidths = [24, 18, 16, 18, 20, 32, 26, 26];
+
+            let headers, colWidths;
+            if (currentEmploymentType === "fulltime") {
+                headers = ["Day", "Start", "Breaks", "Finish", "Hol/Lodge", "Job No.", "Hrs Worked", "Exp (£)"];
+                colWidths = [24, 18, 16, 18, 20, 32, 26, 26];
+            } else {
+                headers = ["Day", "Start", "Breaks", "Finish", "Hol/Lodge", "Job No.", "Hrs Worked", "Miles", "Exp (£)"];
+                colWidths = [22, 16, 14, 16, 18, 28, 22, 18, 26];
+            }
             
+            doc.rect(15, y, 180, 7, "F");
             let currentX = 15;
             headers.forEach((h, i) => {
                 doc.rect(currentX, y, colWidths[i], 7);
@@ -590,15 +602,29 @@
                 
                 const formattedJobNum = s.jcNum ? `TS${s.jcNum}` : "-";
                 
-                const vals = [
-                    s.start || "-", 
-                    s.breakText || "-",
-                    s.finish || "-", 
-                    s.hol || "-", 
-                    formattedJobNum, 
-                    s.hrs || "-", 
-                    s.expVal ? "£" + s.expVal.toFixed(2) : "-"
-                ];
+                let vals;
+                if (currentEmploymentType === "fulltime") {
+                    vals = [
+                        s.start || "-", 
+                        s.breakText || "-",
+                        s.finish || "-", 
+                        s.hol || "-", 
+                        formattedJobNum, 
+                        s.hrs || "-", 
+                        s.expVal ? "£" + s.expVal.toFixed(2) : "-"
+                    ];
+                } else {
+                    vals = [
+                        s.start || "-", 
+                        s.breakText || "-",
+                        s.finish || "-", 
+                        s.hol || "-", 
+                        formattedJobNum, 
+                        s.hrs || "-", 
+                        s.mileageVal || "-",
+                        s.expVal ? "£" + s.expVal.toFixed(2) : "-"
+                    ];
+                }
                 
                 vals.forEach((v, idx) => {
                     doc.rect(curX, y, colWidths[idx+1], 8);
@@ -645,22 +671,14 @@
             
             if (currentEmploymentType === "fulltime") {
                 doc.text(calculatedData.totalHours.toFixed(1) + " Hrs", 145, y + 5);
+                doc.text("£" + calculatedData.totalExp.toFixed(2), 170, y + 5);
             } else {
-                doc.text(calculatedData.totalWorked.toFixed(1) + " Hrs", 145, y + 5);
+                doc.text(calculatedData.totalWorked.toFixed(1) + " Hrs", 130, y + 5);
+                doc.text(calculatedData.totalMileage.toFixed(1) + " mi", 155, y + 5);
+                doc.text("£" + calculatedData.totalExp.toFixed(2), 175, y + 5);
             }
-            
-            doc.text("£" + calculatedData.totalExp.toFixed(2), 170, y + 5);
 
             y += 15;
-
-            // Mileage display (for contractor only)
-            if (currentEmploymentType === "contractor") {
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(9);
-                doc.setTextColor(...darkGrey);
-                doc.text("TOTAL MILEAGE: " + calculatedData.totalMileage.toFixed(1) + " miles", 18, y);
-                y += 8;
-            }
 
             // Footer notes and signatures
             doc.setDrawColor(200, 200, 200);
@@ -724,26 +742,24 @@
         }
 
         function saveFormData() {
-            const storageKey = currentEmploymentType === "fulltime" ? "rp_v1.8_draft" : "rp_contractor_v1.0_draft";
+            const storageKey = currentEmploymentType === "fulltime" ? "rp_v1.8_draft" : "rp_contractor_v1.1_draft";
             const data = {
                 name: document.getElementById("input-name").value,
                 date: document.getElementById("input-date").value,
                 manualNotes: document.getElementById("input-manual-notes").value,
-                mileage: parseFloat(document.getElementById("input-mileage").value) || 0,
                 shifts: calculatedData.shifts
             };
             localStorage.setItem(storageKey, JSON.stringify(data));
         }
 
         function loadFormData() {
-            const storageKey = currentEmploymentType === "fulltime" ? "rp_v1.8_draft" : "rp_contractor_v1.0_draft";
+            const storageKey = currentEmploymentType === "fulltime" ? "rp_v1.8_draft" : "rp_contractor_v1.1_draft";
             const raw = localStorage.getItem(storageKey);
             if (!raw) return;
             const data = JSON.parse(raw);
             document.getElementById("input-name").value = data.name || (currentEmploymentType === "fulltime" ? "Ashley Fensom" : "Contractor");
             if (data.date) document.getElementById("input-date").value = data.date;
             if (data.manualNotes) document.getElementById("input-manual-notes").value = data.manualNotes;
-            if (data.mileage) document.getElementById("input-mileage").value = data.mileage;
             
             data.shifts.forEach(s => {
                 const row = document.querySelector(`.day-row[data-day="${s.day}"]`);
@@ -754,6 +770,7 @@
                     row.querySelector(".holiday-select").value = s.hol || "";
                     row.querySelector(".job-code-input").value = s.jcNum || "";
                     row.querySelector(".expenses").value = s.expVal || "";
+                    row.querySelector(".mileage-input").value = s.mileageVal || "";
                     row.querySelector(".two-man-checkbox").checked = s.bonus || false;
                 }
             });
@@ -761,9 +778,8 @@
 
         function clearForm() {
             if (confirm("Clear timesheet?")) {
-                document.querySelectorAll(".start-time, .finish-time, .expenses, .job-code-input, .break-input").forEach(i => i.value = "");
+                document.querySelectorAll(".start-time, .finish-time, .expenses, .job-code-input, .break-input, .mileage-input").forEach(i => i.value = "");
                 document.getElementById("input-manual-notes").value = "";
-                document.getElementById("input-mileage").value = "";
                 document.querySelectorAll("select.holiday-select").forEach(s => s.value = "");
                 document.querySelectorAll("input[type='checkbox']").forEach(c => c.checked = false);
                 calculateTimesheet();
